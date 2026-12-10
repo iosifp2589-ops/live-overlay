@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Live Overlay</title>
+<style>
+  :root { --accent:#ff2d6f; --accent2:#25f4ee; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:#000; color:#fff; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+  #cam { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; background:linear-gradient(160deg,#1b1035,#0a2540); }
+  #cam.mirror { transform:scaleX(-1); }
+  .layer { position:fixed; pointer-events:none; }
+
+  /* Start screen (needed so the browser allows camera + music) */
+  #start { position:fixed; inset:0; z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; background:rgba(10,10,25,.95); text-align:center; padding:24px; }
+  #start button { font-size:20px; font-weight:700; padding:16px 32px; border:0; border-radius:40px; background:linear-gradient(90deg,var(--accent),#ff7a3d); color:#fff; }
+  #start small { opacity:.7; max-width:300px; }
+
+  /* Like goal bar */
+  #goal { top:12px; left:12px; right:12px; }
+  #goal .label { display:flex; justify-content:space-between; font-size:13px; font-weight:700; text-shadow:0 1px 4px #000; margin-bottom:4px; }
+  #goal .bar { height:14px; border-radius:10px; background:rgba(0,0,0,.45); overflow:hidden; border:1px solid rgba(255,255,255,.25); }
+  #goal .fill { height:100%; width:0; background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .5s; }
+
+  /* Leaderboard */
+  #board { top:70px; right:10px; width:150px; background:rgba(0,0,0,.4); border-radius:14px; padding:8px; backdrop-filter:blur(4px); }
+  #board h4 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; opacity:.85; margin-bottom:6px; }
+  .row { display:flex; align-items:center; gap:6px; margin-bottom:5px; font-size:12px; }
+  .row .nm { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .dm { font-weight:700; color:#ffd24a; }
+  .rank { width:14px; font-weight:800; }
+
+  /* Avatars */
+  .av { border-radius:50%; object-fit:cover; flex:none; border:2px solid var(--accent2); background:#333; display:flex; align-items:center; justify-content:center; font-weight:800; color:#fff; }
+
+  /* Gift pop-ups */
+  #gifts { left:10px; bottom:150px; display:flex; flex-direction:column; gap:8px; }
+  .gift { display:flex; align-items:center; gap:10px; padding:8px 14px 8px 8px; border-radius:40px; background:linear-gradient(90deg,rgba(255,45,111,.85),rgba(120,40,200,.8)); animation:slideIn .4s ease-out, fadeOut .5s ease-in 4.5s forwards; box-shadow:0 4px 16px rgba(0,0,0,.4); }
+  .gift .t1 { font-size:13px; font-weight:800; }
+  .gift .t2 { font-size:12px; opacity:.95; }
+  .gift img.gp { width:34px; height:34px; }
+
+  /* Join / follow toast */
+  #toast { top:100px; left:12px; display:flex; flex-direction:column; gap:6px; }
+  .toast { display:flex; align-items:center; gap:8px; padding:5px 12px 5px 5px; border-radius:30px; background:rgba(0,0,0,.5); font-size:12px; animation:slideIn .3s ease-out, fadeOut .4s ease-in 3s forwards; }
+
+  /* Now playing */
+  #music { left:10px; bottom:100px; padding:6px 12px; border-radius:20px; background:rgba(0,0,0,.5); font-size:12px; max-width:70%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  /* Big shout-out for large gifts */
+  #big { inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; text-align:center; }
+  #big.show { display:flex; animation:pop .6s ease-out; }
+  #big .av { border-width:5px; }
+  #big .bt { font-size:26px; font-weight:900; margin-top:12px; text-shadow:0 2px 10px #000; }
+
+  /* Confetti */
+  .conf { position:fixed; top:-30px; font-size:26px; animation:fall linear forwards; z-index:20; pointer-events:none; }
+
+  #flip { position:fixed; bottom:10px; right:10px; z-index:30; background:rgba(0,0,0,.5); color:#fff; border:0; border-radius:20px; padding:8px 12px; font-size:12px; opacity:.6; }
+
+  @keyframes slideIn { from { transform:translateX(-40px); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes fadeOut { to { opacity:0; transform:translateY(-10px); } }
+  @keyframes pop { 0% { transform:scale(.2); opacity:0; } 70% { transform:scale(1.1); } 100% { transform:scale(1); opacity:1; } }
+  @keyframes fall { to { transform:translateY(110vh) rotate(540deg); } }
+</style>
+</head>
+<body>
+<video id="cam" autoplay playsinline muted></video>
+
+<div id="goal" class="layer">
+  <div class="label"><span>❤️ Like goal</span><span id="goalTxt">0 / 500</span></div>
+  <div class="bar"><div class="fill" id="goalFill"></div></div>
+</div>
+
+<div id="board" class="layer"><h4>🏆 Top gifters</h4><div id="boardRows"><div class="row" style="opacity:.6">Waiting for gifts…</div></div></div>
+<div id="toast" class="layer"></div>
+<div id="gifts" class="layer"></div>
+<div id="music" class="layer">🎵 Music off</div>
+<div id="big" class="layer"></div>
+
+<button id="flip">🔄 Camera</button>
+
+<div id="start">
+  <h2>Live overlay</h2>
+  <button id="startBtn">Tap to start</button>
+  <small>This allows your camera and music. Then start your TikTok LIVE in screen-share mode and switch back to this page.</small>
+</div>
+
+<audio id="player"></audio>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const COLORS = ['#ff2d6f','#7a3dff','#00b3a4','#ff9500','#2f80ed'];
+
+function avatar(name, url, size) {
+  const colour = COLORS[(name || '?').charCodeAt(0) % COLORS.length];
+  const make = () => {
+    const d = document.createElement('div');
+    d.className = 'av';
+    d.style.cssText = `width:${size}px;height:${size}px;background:${colour};font-size:${size * 0.45}px`;
+    d.textContent = (name || '?').trim().charAt(0).toUpperCase();
+    return d;
+  };
+  if (!url) return make();
+  const img = document.createElement('img');
+  img.className = 'av';
+  img.style.cssText = `width:${size}px;height:${size}px`;
+  img.referrerPolicy = 'no-referrer';
+  img.src = url;
+  img.onerror = () => img.replaceWith(make());
+  return img;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
+
+/* ---------- Camera ---------- */
+let facing = 'user';
+let stream = null;
+async function startCamera() {
+  try {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    const v = $('cam');
+    v.srcObject = stream;
+    v.classList.toggle('mirror', facing === 'user');
+  } catch (e) { console.log('Camera not available:', e); }
+}
+$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+
+/* ---------- Music ---------- */
+const player = $('player');
+let tracks = [], idx = -1;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+async function loadTracks() {
+  try { tracks = shuffle(await (await fetch('/api/tracks')).json()); } catch (e) { tracks = []; }
+  if (!tracks.length) { $('music').textContent = '🎵 Add .mp3 files to the /music folder'; return; }
+  player.volume = 0.4;
+  nextTrack();
+}
+function nextTrack() {
+  if (!tracks.length) return;
+  idx = (idx + 1) % tracks.length;
+  player.src = tracks[idx].url;
+  player.play().catch(() => {});
+  $('music').textContent = '🎵 ' + tracks[idx].name;
+}
+player.addEventListener('ended', nextTrack);
+
+/* ---------- Effects ---------- */
+function confetti() {
+  const bits = ['🎉','✨','❤️','⭐','🎊'];
+  for (let i = 0; i < 30; i++) {
+    const s = document.createElement('span');
+    s.className = 'conf';
+    s.textContent = bits[i % bits.length];
+    s.style.left = Math.random() * 100 + 'vw';
+    s.style.animationDuration = 2.5 + Math.random() * 2.5 + 's';
+    s.style.animationDelay = Math.random() * 0.8 + 's';
+    document.body.appendChild(s);
+    setTimeout(() => s.remove(), 6500);
+  }
+}
+function bigShout(name, pic, text) {
+  const b = $('big');
+  b.innerHTML = '';
+  b.appendChild(avatar(name, pic, 120));
+  const t = document.createElement('div');
+  t.className = 'bt';
+  t.innerHTML = text;
+  b.appendChild(t);
+  b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+  setTimeout(() => b.classList.remove('show'), 3500);
+}
+function addTo(container, el, max, life) {
+  container.appendChild(el);
+  while (container.children.length > max) container.firstChild.remove();
+  setTimeout(() => el.remove(), life);
+}
+
+/* ---------- Events ---------- */
+const socket = io();
+
+socket.on('gift', (g) => {
+  const el = document.createElement('div');
+  el.className = 'gift';
+  el.appendChild(avatar(g.name, g.pic, 44));
+  const txt = document.createElement('div');
+  txt.innerHTML = `<div class="t1">${esc(g.name)}</div><div class="t2">sent ${esc(g.gift)}${g.count > 1 ? ' x' + g.count : ''} 🎁</div>`;
+  el.appendChild(txt);
+  if (g.giftPic) { const im = document.createElement('img'); im.className = 'gp'; im.src = g.giftPic; el.appendChild(im); }
+  addTo($('gifts'), el, 3, 5200);
+  if (g.count >= 10 || /galaxy|lion|universe|dragon|castle/i.test(g.gift)) {
+    bigShout(g.name, g.pic, `Thank you ${esc(g.name)}!<br>${esc(g.gift)} 🔥`);
+    confetti();
+  }
+});
+
+socket.on('leaderboard', (list) => {
+  const rows = $('boardRows');
+  rows.innerHTML = '';
+  if (!list.length) { rows.innerHTML = '<div class="row" style="opacity:.6">Waiting for gifts…</div>'; return; }
+  list.forEach((p, i) => {
+    const r = document.createElement('div');
+    r.className = 'row';
+    r.innerHTML = `<span class="rank">${i + 1}</span>`;
+    r.appendChild(avatar(p.name, p.pic, 24));
+    const n = document.createElement('span'); n.className = 'nm'; n.textContent = p.name; r.appendChild(n);
+    const d = document.createElement('span'); d.className = 'dm'; d.textContent = '💎' + p.diamonds; r.appendChild(d);
+    rows.appendChild(r);
+  });
+});
+
+socket.on('likes', (l) => {
+  $('goalTxt').textContent = l.total + ' / ' + l.goal;
+  $('goalFill').style.width = Math.min(100, (l.total / l.goal) * 100) + '%';
+});
+
+socket.on('goal', () => {
+  confetti();
+  nextTrack(); // reward: change the song when the goal is hit
+  bigShout('★', '', 'Like goal reached! 🎉<br>Thank you all ❤️');
+});
+
+socket.on('join', (u) => {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.appendChild(avatar(u.name, u.pic, 26));
+  const t = document.createElement('span'); t.textContent = u.name + ' joined 👋'; el.appendChild(t);
+  addTo($('toast'), el, 3, 3500);
+});
+
+socket.on('follow', (u) => {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.appendChild(avatar(u.name, u.pic, 26));
+  const t = document.createElement('span'); t.textContent = u.name + ' followed ➕'; el.appendChild(t);
+  addTo($('toast'), el, 3, 3500);
+});
+
+// Viewers can type !next in the comments to skip the song (max once every 30s)
+let lastSkip = 0;
+socket.on('chat', (c) => {
+  if ((c.text || '').trim().toLowerCase() === '!next' && Date.now() - lastSkip > 30000) {
+    lastSkip = Date.now();
+    nextTrack();
+  }
+});
+
+/* ---------- Start ---------- */
+$('startBtn').onclick = async () => {
+  $('start').style.display = 'none';
+  await startCamera();
+  loadTracks();
+};
+</script>
+</body>
+</html>
